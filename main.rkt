@@ -5,26 +5,26 @@
 
 (require "./article.rkt")
 (require "./feed.rkt")
-(require "./sources/reddit-rss.rkt")
+(require "./sources/reddit-json.rkt")
 (require "./utils/threading.rkt")
 
 (define feeds
   (list
-    (reddit-rss-feed #:slug      "magic-is-electricity"
+    (reddit-json-feed #:slug      "magic-is-electricity"
                      #:title     "Magic is Electricity?!"
                      #:username  "97cweb")
 
-    (reddit-rss-feed #:slug      "theres-always-another-level"
+    (reddit-json-feed #:slug      "theres-always-another-level"
                      #:title     "There's Always Another Level"
                      #:username  "PerilousPlatypus"
                      #:subreddit "PerilousPlatypus")
 
-    (reddit-rss-feed #:slug      "verbum-magia"
+    (reddit-json-feed #:slug      "verbum-magia"
                      #:title     "Verbum Magia"
                      #:username  "LadyLuna21"
                      #:subreddit "redditserials")
 
-    (reddit-rss-feed #:slug      "wearing-power-armor-to-a-magic-school"
+    (reddit-json-feed #:slug      "wearing-power-armor-to-a-magic-school"
                      #:title     "Wearing Power Armor to a Magic School"
                      #:username  "Jcb112")))
 
