@@ -23,7 +23,7 @@
 ; Reddit OAuth (Redlib-style). The primary client is Reddit's public Android
 ; app client id; if that is rejected we fall back to the generic web-auth
 ; client, mirroring Redlib.
-(define oauth-android-basic-auth "Basic b2hXcG9xclpZdWIxa2c6")
+(define oauth-android-basic-auth "Basic b2hYcG9xclpZdWIxa2c6")
 (define oauth-android-auth-url "https://www.reddit.com/auth/v2/oauth/access-token/loid")
 (define oauth-android-body "{\"scopes\":[\"*\",\"email\",\"pii\"]}")
 (define oauth-android-user-agents
@@ -38,28 +38,31 @@
 
 ; A random UUID v4 string, for client-vendor-id / X-Reddit-Device-Id.
 (define (make-uuid)
-  (define hex-digits "0123456789abcdef")
-  (define (rand-hex) (string-ref hex-digits (random 16)))
-  (define (rand-hex-n n) (string-join (map (λ (_) (rand-hex)) (range n))))
-  (string-join (list (rand-hex-n 8)
-                     (rand-hex-n 4)
-                     (string-append "4" (rand-hex-n 3))
-                     (string-append (string-ref "89ab" (random 4)) (rand-hex-n 3))
-                     (rand-hex-n 12))
+  (define (hex-char) (string (string-ref "0123456789abcdef" (random 16))))
+  (define (hex-run n) (string-join (map (λ (_) (hex-char)) (range n)) ""))
+  (string-join (list (hex-run 8)
+                     (hex-run 4)
+                     (string-append "4" (hex-run 3))
+                     (string-append (string (string-ref "89ab" (random 4))) (hex-run 3))
+                     (hex-run 12))
                "-"))
 
 ; A random 20-character alphanumeric device id.
 (define (make-device-id)
   (define alphabet "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-  (string-join (map (λ (_) (string-ref alphabet (random (string-length alphabet))))
-                   (range 20))
+  (string-join (map (λ (_) (string (string-ref alphabet (random (string-length alphabet)))))
+                    (range 20))
               ""))
 
 ; One OAuth login attempt with a single client.
 ; Returns a login thunk on success, else #f.
-(define (oauth-login-attempt post-url post-headers body user-agent)
+(define (oauth-login-attempt label post-url post-headers body user-agent)
   (define-values (status-code response-headers body-bytes)
     (http-request-once post-url #:method 'post #:headers post-headers #:data body))
+  (unless (and (number? status-code) (= status-code 200))
+    (displayln (format "oauth login attempt [~a]: status ~a body ~a"
+                       label status-code
+                       (bytes->string/latin-1 body-bytes))))
   (if (and (number? status-code) (= status-code 200))
       (let* ([jsexpr (read-json (open-input-bytes body-bytes))]
              [access-token (hash-ref jsexpr 'access_token)])
@@ -72,7 +75,7 @@
                                               (string-append "x-reddit-loid: " loid)
                                               (string-append "x-reddit-session: " session)
                                               "Accept: */*"
-                                              user-agent))))
+                                              (string-append "User-Agent: " user-agent)))))
             #f))
       #f))
 
@@ -86,10 +89,10 @@
   (define (android-login)
     (define user-agent (list-ref oauth-android-user-agents (random (length oauth-android-user-agents))))
     (define vendor-id (make-uuid))
-    (oauth-login-attempt oauth-android-auth-url
+    (oauth-login-attempt "android" oauth-android-auth-url
                          (list oauth-android-basic-auth
                                "Accept: */*"
-                               user-agent
+                               (string-append "User-Agent: " user-agent)
                                "x-reddit-retry: algo=no-retries"
                                "x-reddit-compression: 1"
                                "x-reddit-qos: 1.000"
@@ -101,20 +104,30 @@
                          user-agent))
   (define (webauth-login)
     (define device-id (make-device-id))
-    (oauth-login-attempt oauth-webauth-auth-url
+    (oauth-login-attempt "webauth" oauth-webauth-auth-url
                          (list oauth-webauth-basic-auth
                                "Accept: */*"
                                "Accept-Language: en-US,en;q=0.5"
-                               oauth-webauth-user-agent
+                               (string-append "User-Agent: " oauth-webauth-user-agent)
                                "Content-Type: application/x-www-form-urlencoded"
                                "Sec-GPC: 1")
                          (string-append "grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=" device-id)
                          oauth-webauth-user-agent))
+  (define (try-login thunk label)
+    (with-handlers ([exn:fail? (λ (e)
+                                 (displayln (format "oauth login [~a] raised: ~a" label (exn-message e)))
+                                 #f)])
+      (define result (thunk))
+      (when result
+        (displayln (format "oauth login [~a] succeeded" label)))
+      result))
   (define login
-    (or (with-handlers ([exn:fail? (λ (_e) #f)]) (android-login))
-        (with-handlers ([exn:fail? (λ (_e) #f)]) (webauth-login))))
+    (or (try-login android-login "android")
+        (try-login webauth-login "webauth")))
   (unless login
-    (raise (exn:fail "could not obtain a Reddit OAuth access token")))
+    (raise (exn:fail
+            "could not obtain a Reddit OAuth access token"
+            (current-continuation-marks))))
   login)
 
 ; Fetch one page of a user's newest submissions.
@@ -131,7 +144,12 @@
   (ensure-success-status-code status-code)
   (define jsexpr (read-json (open-input-bytes body-bytes)))
   (define data (hash-ref jsexpr 'data))
-  (define after-cursor (hash-ref data 'after))
+  (define after-cursor (let ([a (hash-ref data 'after)]) (if (string? a) a #f)))
+  ; Reddit names the creation timestamp "created_utc" (a float); fall back to
+  ; "created" for compatibility.
+  (define (created-ts child-data)
+    (let ([cu (hash-ref child-data 'created_utc #f)])
+      (if (number? cu) cu (hash-ref child-data 'created #f))))
   (define (in-subreddit? child-data)
     (or (eqv? subreddit 'any)
         (string-ci=? (hash-ref child-data 'subreddit) subreddit)))
@@ -148,8 +166,8 @@
                                               (hash-ref child-data 'selftext) "")))
              #:date-updated (if (number? (hash-ref child-data 'edited))
                                  (seconds->date (hash-ref child-data 'edited) #f)
-                                 (seconds->date (hash-ref child-data 'created) #f))
-             #:date-published (seconds->date (hash-ref child-data 'created) #f)
+                                 (seconds->date (created-ts child-data) #f))
+             #:date-published (seconds->date (created-ts child-data) #f)
              #:extra-metadata `((author
                                  (name ,(format "/u/~a" (hash-ref child-data 'author)))
                                  (uri ,(format "https://~a/user/~a" (redlib-host) (hash-ref child-data 'author)))))))
