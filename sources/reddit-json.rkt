@@ -90,7 +90,7 @@
     (define user-agent (list-ref oauth-android-user-agents (random (length oauth-android-user-agents))))
     (define vendor-id (make-uuid))
     (oauth-login-attempt "android" oauth-android-auth-url
-                         (list oauth-android-basic-auth
+                         (list (string-append "Authorization: " oauth-android-basic-auth)
                                "Accept: */*"
                                (string-append "User-Agent: " user-agent)
                                "x-reddit-retry: algo=no-retries"
@@ -105,7 +105,7 @@
   (define (webauth-login)
     (define device-id (make-device-id))
     (oauth-login-attempt "webauth" oauth-webauth-auth-url
-                         (list oauth-webauth-basic-auth
+                         (list (string-append "Authorization: " oauth-webauth-basic-auth)
                                "Accept: */*"
                                "Accept-Language: en-US,en;q=0.5"
                                (string-append "User-Agent: " oauth-webauth-user-agent)
