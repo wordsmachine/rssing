@@ -42,3 +42,5 @@
               [href ,(article-url article)]))
        (content ([type ,(symbol->string content-type)])
          ,content))))
+
+; vim: sw=2 ts=2 et

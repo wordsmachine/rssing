@@ -7,6 +7,7 @@
 (require "../article.rkt")
 (require "../feed.rkt")
 (require "../utils/http.rkt")
+(require "../utils/threading.rkt")
 
 (provide reddit-json-feed)
 
@@ -59,8 +60,7 @@
     (http-request post-url #:method 'post #:headers post-headers #:data body))
   (define success? (and (number? status-code) (= status-code 200)))
   (unless success?
-    (displayln (format "oauth login [~a]: HTTP ~a, body: ~a"
-                       label status-code (bytes->string/latin-1 body-bytes))))
+    (printf "oauth login [~a]: HTTP ~a~n" label status-code))
   (and success?
        (let* ([jsexpr (bytes->jsexpr body-bytes)]
               [access-token (hash-ref jsexpr 'access_token)])
@@ -111,11 +111,11 @@
                          oauth-webauth-user-agent))
   (define (try-login thunk label)
     (with-handlers ([exn:fail? (λ (e)
-                                 (displayln (format "oauth login [~a]: ~a" label (exn-message e)))
+                                 (printf "oauth login [~a]: ~a~n" label (exn-message e))
                                  #f)])
       (define result (thunk))
       (when result
-        (displayln (format "oauth login [~a]: succeeded" label)))
+        (printf "oauth login [~a]: succeeded~n" label))
       result))
   (define login
     (or (try-login android-login "android")
@@ -137,7 +137,6 @@
     (string-append "/user/" username "/submitted.json?sort=new&limit=" (~a limit)
                   (if after (string-append "&after=" after) "")))
   (define-values (status-code headers body-bytes) (login query))
-  (ensure-success-status-code status-code)
   (define jsexpr (bytes->jsexpr body-bytes))
   (define data (hash-ref jsexpr 'data))
   (define after-cursor (let ([a (hash-ref data 'after)]) (if (string? a) a #f)))
@@ -197,3 +196,5 @@
                           (filter (cut article-title-contains? <> title)
                                   (reddit-json-user-submissions* login username
                                                                 #:subreddit subreddit))))))
+
+; vim: sw=2 ts=2 et

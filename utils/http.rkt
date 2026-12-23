@@ -10,6 +10,8 @@
 ; The response body and headers are dumped to temporary files (curl -o / -D);
 ; the final status code is requested on stdout (-w '%{http_code}').
 
+(require "./threading.rkt")
+
 (provide http-request)
 (provide http-request/retry)
 (provide ensure-success-status-code)
@@ -88,18 +90,18 @@
         #:mode 'binary
         (λ (out) (write-bytes (if (bytes? data) data (string->bytes/utf-8 data)) out))))
     (define curl-args
-      (append (list (curl-executable)
-                    "-sS"
-                    "--max-time" (number->string max-time)
-                    "-D" (path->string headers-file)
-                    "-o" (path->string body-file)
-                    "-w" "%{http_code}"
-                    "-X" (string-upcase (symbol->string method)))
-              (append-map (λ (h) (list "-H" h)) headers)
-              (if data
-                  (list "--data-binary" (string-append "@" (path->string data-file)))
-                  '())
-              (list url)))
+      (~> (list (curl-executable)
+                "-sS"
+                "--max-time" (number->string max-time)
+                "-D" (path->string headers-file)
+                "-o" (path->string body-file)
+                "-w" "%{http_code}"
+                "-X" (string-upcase (symbol->string method)))
+          (append (append-map (λ (h) (list "-H" h)) headers))
+          (append (if data
+                      (list "--data-binary" (string-append "@" (path->string data-file)))
+                      '()))
+          (append (list url))))
     (define out-buf (open-output-bytes))
     (define err-buf (open-output-bytes))
     (define results (apply process*/ports out-buf #f err-buf curl-args))
@@ -133,12 +135,12 @@
 
 ; How long to sleep before the next retry, based on the rate-limit headers.
 (define (retry-delay status-code headers)
-  (define reset   (string->number (or (header-value headers "x-ratelimit-reset") "")))
-  (define after   (string->number (or (header-value headers "retry-after") "")))
+  (define reset (string->number (or (header-value headers "x-ratelimit-reset") "")))
+  (define after (string->number (or (header-value headers "retry-after") "")))
   (define minimum (if (= status-code 403) 10 5))
-  (max minimum (cond [reset (+ reset 1)]
-                     [after (+ after 1)]
-                     [else  minimum])))
+  (cond [reset (+ reset 1)]
+        [after (+ after 1)]
+        [else  minimum]))
 
 ; Retry wrapper around http-request. Retries on rate-limit (429), forbidden
 ; (403) and server-error (5xx) responses, sleeping based on the
@@ -166,3 +168,5 @@
               (sleep delay)
               (retry (- attempts-left 1))))
         (values status-code response-headers body-bytes))))
+
+; vim: sw=2 ts=2 et

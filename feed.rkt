@@ -51,3 +51,5 @@
          [(list articles ...) (map article->xexpr articles)]
          [(? procedure?)      (list (xml:comment "not resolved"))])))
 
+; vim: sw=2 ts=2 et
+
