@@ -2,21 +2,19 @@
 
 (require srfi/26)  ; cut macro
 (require srfi/19)  ; seconds->date
-(require racket/list)
+(require json)
 
 (require "../article.rkt")
 (require "../feed.rkt")
-(require "../utils/dates.rkt")
 (require "../utils/http.rkt")
-(require "../utils/json.rkt")
-(require "../utils/threading.rkt")
 
 (provide reddit-json-feed)
 
-; The host of the redlib instance to use in generated feeds
-; redlib.arm32.ax will redirect to whatever instance I currently prefer
+; The host of the redlib instance to use in generated feeds.
+; redlib.arm32.ax will redirect to whatever instance I currently prefer.
 (define redlib-host (make-parameter "redlib.arm32.ax"))
-; Rewrite reddit.com URLs in generated content to point at the redlib instance
+
+; Rewrite reddit.com URLs in generated content to point at the redlib instance.
 (define (rewrite-urls url-string)
   (string-replace url-string "www.reddit.com" (redlib-host) #:all? #t))
 
@@ -52,32 +50,30 @@
   (define alphabet "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
   (string-join (map (λ (_) (string (string-ref alphabet (random (string-length alphabet)))))
                     (range 20))
-              ""))
+               ""))
 
 ; One OAuth login attempt with a single client.
 ; Returns a login thunk on success, else #f.
 (define (oauth-login-attempt label post-url post-headers body user-agent)
   (define-values (status-code response-headers body-bytes)
-    (http-request-once post-url #:method 'post #:headers post-headers #:data body))
-  (unless (and (number? status-code) (= status-code 200))
-    (displayln (format "oauth login attempt [~a]: status ~a body ~a"
-                       label status-code
-                       (bytes->string/latin-1 body-bytes))))
-  (if (and (number? status-code) (= status-code 200))
-      (let* ([jsexpr (read-json (open-input-bytes body-bytes))]
-             [access-token (hash-ref jsexpr 'access_token)])
-        (if (string? access-token)
-            (let ([loid (header-value response-headers "x-reddit-loid")]
-                  [session (header-value response-headers "x-reddit-session")])
-              (lambda (path)
-                (http-request (string-append "https://" oauth-data-host path)
-                              #:headers (list (string-append "Authorization: Bearer " access-token)
-                                              (string-append "x-reddit-loid: " loid)
-                                              (string-append "x-reddit-session: " session)
-                                              "Accept: */*"
-                                              (string-append "User-Agent: " user-agent)))))
-            #f))
-      #f))
+    (http-request post-url #:method 'post #:headers post-headers #:data body))
+  (define success? (and (number? status-code) (= status-code 200)))
+  (unless success?
+    (displayln (format "oauth login [~a]: HTTP ~a, body: ~a"
+                       label status-code (bytes->string/latin-1 body-bytes))))
+  (and success?
+       (let* ([jsexpr (bytes->jsexpr body-bytes)]
+              [access-token (hash-ref jsexpr 'access_token)])
+         (and (string? access-token)
+              (let ([loid (header-value response-headers "x-reddit-loid")]
+                    [session (header-value response-headers "x-reddit-session")])
+                (λ (path)
+                  (http-request/retry (string-append "https://" oauth-data-host path)
+                                      #:headers (list (string-append "Authorization: Bearer " access-token)
+                                                      (string-append "x-reddit-loid: " loid)
+                                                      (string-append "x-reddit-session: " session)
+                                                      "Accept: */*"
+                                                      (string-append "User-Agent: " user-agent)))))))))
 
 ; Authenticate against Reddit's OAuth endpoint, trying the Android-app client
 ; first and falling back to the generic web-auth client.
@@ -115,11 +111,11 @@
                          oauth-webauth-user-agent))
   (define (try-login thunk label)
     (with-handlers ([exn:fail? (λ (e)
-                                 (displayln (format "oauth login [~a] raised: ~a" label (exn-message e)))
+                                 (displayln (format "oauth login [~a]: ~a" label (exn-message e)))
                                  #f)])
       (define result (thunk))
       (when result
-        (displayln (format "oauth login [~a] succeeded" label)))
+        (displayln (format "oauth login [~a]: succeeded" label)))
       result))
   (define login
     (or (try-login android-login "android")
@@ -142,7 +138,7 @@
                   (if after (string-append "&after=" after) "")))
   (define-values (status-code headers body-bytes) (login query))
   (ensure-success-status-code status-code)
-  (define jsexpr (read-json (open-input-bytes body-bytes)))
+  (define jsexpr (bytes->jsexpr body-bytes))
   (define data (hash-ref jsexpr 'data))
   (define after-cursor (let ([a (hash-ref data 'after)]) (if (string? a) a #f)))
   ; Reddit names the creation timestamp "created_utc" (a float); fall back to
